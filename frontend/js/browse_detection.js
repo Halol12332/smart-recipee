@@ -828,7 +828,7 @@ function restoreSavedState() {
     } catch (error) { console.error('Failed to restore:', error); }
 }
 
-function normalizeIngredient(value) { return String(value || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+function normalizeIngredient(value) { return String(value || '').replace(/_/g, ' ').trim().toLowerCase().replace(/\s+/g, ' '); }
 function escapeHtml(value) { return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
 // ============================================

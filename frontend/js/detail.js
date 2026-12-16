@@ -27,22 +27,11 @@ function loadUserIngredients() {
     }
 }
 
-// Fallback: Load from detection file
+// Fallback: no saved scan in this browser session.
+// (Old versions fetched ./detected_ingredients.json, which the app never
+// creates, so every direct visit logged a 404.)
 async function loadDetectedIngredients() {
-    try {
-        const response = await fetch('./detected_ingredients.json');
-        if (!response.ok) throw new Error('No ingredients file');
-        
-        const data = await response.json();
-        USER_INGREDIENTS = data.ingredients
-            .filter(item => item.confidence >= 0.5)
-            .map(item => item.name.toLowerCase().trim());
-        
-        console.log('Loaded ingredients from file:', USER_INGREDIENTS);
-    } catch (error) {
-        console.warn('Could not load ingredients:', error);
-        USER_INGREDIENTS = [];
-    }
+    USER_INGREDIENTS = [];
 }
 
 // ============================================
@@ -202,7 +191,7 @@ function displayRecipeDetails(recipe) {
     displayMatchBadge(recipe.match_percentage, recipe.total_matched, recipe.total_required);
     
     // Display ingredients with status (from backend matching)
-    displayIngredients(recipe.ingredients, recipe.matched_ingredients);
+    displayIngredients(recipe.ingredients, recipe.matched_ingredients || [], recipe.pantry_ingredients || []);
     
     // Display cooking instructions
     displayInstructions(recipe.instructions);
@@ -257,24 +246,30 @@ function displayMatchBadge(percentage, matched, total) {
 // DISPLAY INGREDIENTS
 // ============================================
 
-function displayIngredients(ingredients, matchedIngredients) {
+function displayIngredients(ingredients, matchedIngredients, pantryIngredients = []) {
     ingredientsList.innerHTML = '';
-    
+    const norm = (s) => String(s ?? '').trim().toLowerCase();
+    const matchedSet = new Set(matchedIngredients.map(norm));
+    const pantrySet = new Set(pantryIngredients.map(norm));
+
     ingredients.forEach((ingredient) => {
-        // Check if this ingredient is in the matched list
-        const hasIngredient = matchedIngredients.some(matched => 
-            matched.toLowerCase() === ingredient.name.toLowerCase()
-        );
-        
+        // Backend returns the recipe's own ingredient names, so compare directly
+        const name = norm(ingredient.name);
+        const hasIngredient = matchedSet.has(name);
+        const isPantry = !hasIngredient && pantrySet.has(name);
+        const state = hasIngredient ? 'has-ingredient' : (isPantry ? 'pantry-ingredient' : 'missing-ingredient');
+        const icon = hasIngredient ? '✓' : (isPantry ? '🧂' : '✗');
+
         const item = document.createElement('div');
-        item.className = `ingredient-item ${hasIngredient ? 'has-ingredient' : 'missing-ingredient'}`;
-        
+        item.className = `ingredient-item ${state}`;
+        if (isPantry) item.title = 'Pantry staple — assumed you have it';
+
         item.innerHTML = `
-            <span class="ingredient-icon">${hasIngredient ? '✓' : '✗'}</span>
+            <span class="ingredient-icon">${icon}</span>
             <div class="ingredient-content">
-                <span class="ingredient-name">${ingredient.name}</span>
+                <span class="ingredient-name">${escapeHtml(ingredient.name)}</span>
                 <span class="ingredient-quantity">
-                    ${ingredient.quantity} ${ingredient.unit}
+                    ${escapeHtml(ingredient.quantity)} ${escapeHtml(ingredient.unit)}
                 </span>
             </div>
         `;

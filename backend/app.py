@@ -179,6 +179,14 @@ def recommend_recipes():
         
         user_ingredients = data['ingredients']
 
+        # Validate ingredients is a list (before iterating it — a plain
+        # string would otherwise be split into single letters)
+        if not isinstance(user_ingredients, list):
+            return jsonify({
+                'success': False,
+                'error': 'ingredients must be an array'
+            }), 400
+
         # --- Safely extract names whether it's an object or string ---
         safe_ingredients = []
         for item in user_ingredients:
@@ -194,14 +202,8 @@ def recommend_recipes():
         filters = data.get('filters', {})
         min_match = data.get('min_match', 0)
         method = data.get('method', 'normalized')
-        
-        # Validate ingredients is a list
-        if not isinstance(user_ingredients, list):
-            return jsonify({
-                'success': False,
-                'error': 'ingredients must be an array'
-            }), 400
-        
+        assume_pantry = bool(data.get('assume_pantry', True))
+
         # Validate min_match is a number
         if not isinstance(min_match, (int, float)):
             return jsonify({
@@ -214,7 +216,8 @@ def recommend_recipes():
             user_ingredients,
             recipes,
             min_match=min_match,
-            method=method
+            method=method,
+            assume_pantry=assume_pantry
         )
         
         # Step 2: Apply filters if provided
@@ -815,8 +818,10 @@ if __name__ == '__main__':
     print("=" * 60)
     
     # Run the Flask app
+    # Debug mode (auto-reload + interactive debugger) is opt-in: never
+    # leave it on for a hosted demo. Enable locally with FLASK_DEBUG=1.
     app.run(
-        debug=True,
+        debug=os.environ.get('FLASK_DEBUG', '0') == '1',
         host='127.0.0.1',
         port=5000
     )

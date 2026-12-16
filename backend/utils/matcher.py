@@ -1,3 +1,4 @@
+import re
 from difflib import SequenceMatcher
 
 
@@ -5,115 +6,127 @@ from difflib import SequenceMatcher
 # INGREDIENT NORMALIZATION
 # ============================================================
 
+# Words the detector / freshness classifier put in front of a name.
+# "fresh tomato" and "rotten tomato" are both still "tomato" for matching.
+_STATE_PREFIXES = ('fresh', 'rotten', 'spoiled', 'raw')
+
+# Irregular plurals. Applied to the LAST word only, so
+# "pandan leaves" -> "pandan leaf" and "curry leaves" -> "curry leaf".
+_IRREGULAR_PLURALS = {
+    'leaves': 'leaf',
+    'tomatoes': 'tomato',
+    'potatoes': 'potato',
+    'chilies': 'chili',
+    'chillies': 'chili',
+    'chillis': 'chili',
+    'anchovies': 'anchovy',
+    'berries': 'berry',
+}
+
+# Words that end in "s" but are not plurals. Without this,
+# "lemongrass" became "lemongras".
+_NOT_PLURAL = {
+    'lemongrass', 'grass', 'asparagus', 'hummus', 'couscous',
+    'molasses', 'swiss', 'citrus',
+}
+
+# Different names for the same ingredient -> one canonical name.
+# Keys are matched AFTER de-pluralisation.
+_ALIASES = {
+    # Poultry
+    'chicken breast': 'chicken', 'chicken thigh': 'chicken',
+    'chicken drumstick': 'chicken', 'chicken wing': 'chicken',
+    'chicken meat': 'chicken',
+    # Onion
+    'red onion': 'onion', 'white onion': 'onion', 'yellow onion': 'onion',
+    'brown onion': 'onion', 'spanish onion': 'onion', 'big onion': 'onion',
+    'scallion': 'spring onion', 'green onion': 'spring onion',
+    # Tomato
+    'cherry tomato': 'tomato', 'roma tomato': 'tomato', 'plum tomato': 'tomato',
+    'beef tomato': 'tomato', 'vine tomato': 'tomato',
+    # Rice
+    'white rice': 'rice', 'brown rice': 'rice', 'jasmine rice': 'rice',
+    'basmati rice': 'rice', 'long grain rice': 'rice', 'regular rice': 'rice',
+    # Oil
+    'olive oil': 'oil', 'vegetable oil': 'oil', 'cooking oil': 'oil',
+    'canola oil': 'oil',
+    # Pepper
+    'black pepper': 'pepper', 'white pepper': 'pepper', 'ground pepper': 'pepper',
+    # Chili
+    'chilli': 'chili', 'dried chili': 'chili', 'red chili': 'chili',
+    'green chili': 'chili', 'chili pepper': 'chili', 'dried chili flake': 'chili',
+    'bird eye chili': 'chili',
+    # Detector class names that differ from recipe wording
+    'ikan bilis': 'anchovy', 'dried anchovy': 'anchovy',
+    'pakchoy': 'bok choy', 'pak choy': 'bok choy', 'bok choi': 'bok choy',
+    'brocolli': 'broccoli',
+    'sweet corn': 'corn',
+    'leafy green': 'leafy greens',
+    # Seafood
+    'freshwater prawn': 'prawn', 'shrimp': 'prawn',
+    'mackerel fish': 'fish', 'mackerel': 'fish', 'tuna fish': 'fish',
+    'tuna': 'fish', 'fish fillet': 'fish',
+}
+
+# A user ingredient that also covers other recipe ingredients.
+# e.g. the detector's "leafy greens" class should satisfy spinach / kangkung.
+_COVERS = {
+    'leafy greens': {'spinach', 'kangkung', 'lettuce', 'bok choy'},
+    'turmeric': {'turmeric powder'},
+    'lime': {'lime juice'},
+    'coconut': {'grated coconut'},
+    'mushroom': {'shiitake mushroom', 'enoki mushroom'},
+}
+
+# Basic pantry staples most kitchens already have. They are not counted
+# against a recipe's match score (otherwise salt/oil/water would make every
+# recipe look like a poor match), but are still returned separately.
+PANTRY_STAPLES = {'salt', 'sugar', 'water', 'ice', 'oil', 'pepper'}
+
+
+def _singularize(word):
+    if word in _NOT_PLURAL:
+        return word
+    if word in _IRREGULAR_PLURALS:
+        return _IRREGULAR_PLURALS[word]
+    if len(word) > 3 and word.endswith('s') and not word.endswith(('ss', 'us', 'is')):
+        return word[:-1]
+    return word
+
+
 def normalize_ingredient(ingredient_name):
     """
-    Normalize ingredient names to handle common variations.
-    Maps specific ingredients to their general category.
-    
-    Args:
-        ingredient_name: Original ingredient name
-        
-    Returns:
-        Normalized ingredient name
+    Normalize an ingredient name to a canonical form for matching.
+
+    Handles: case/whitespace, underscores from model class names
+    ("bean_sprouts"), freshness prefixes ("fresh tomato"), plurals on the
+    last word ("pandan leaves"), and known aliases ("pakchoy" -> "bok choy").
     """
-    ingredient = ingredient_name.lower().strip()
-    
-    # --------------------------------------------------------
-    # DE-PLURALIZATION
-    # Handles common plural forms typed by users manually
-    # e.g. "eggs" → "egg", "onions" → "onion"
-    # --------------------------------------------------------
-    plural_rules = {
-        # Common ingredients users type in plural
-        'eggs': 'egg',
-        'onions': 'onion',
-        'tomatoes': 'tomato',
-        'potatoes': 'potato',
-        'chilies': 'chili',
-        'chillies': 'chili',
-        'chillis': 'chili',
-        'limes': 'lime',
-        'lemons': 'lemon',
-        'cloves': 'clove',
-        'leaves': 'leaf',
-        'mushrooms': 'mushroom',
-        'prawns': 'prawn',
-        'shallots': 'shallot',
-        'peanuts': 'peanut',
-        'cashews': 'cashew',
-        'carrots': 'carrot',
-        'cucumbers': 'cucumber',
-        'anchovies': 'anchovy',
-        'sardines': 'sardine',
-        'beans': 'bean',
-        'peas': 'pea',
-        'nuts': 'nut',
-        'herbs': 'herb',
-        'spices': 'spice',
-        'stalks': 'stalk',
-        'pieces': 'piece',
-    }
+    ingredient = str(ingredient_name or '').lower().replace('_', ' ')
+    ingredient = re.sub(r'\s+', ' ', ingredient).strip()
 
-    # Apply plural rules first
-    if ingredient in plural_rules:
-        ingredient = plural_rules[ingredient]
+    # Strip freshness / state prefixes added by the detection pipeline
+    words = ingredient.split(' ')
+    while len(words) > 1 and words[0] in _STATE_PREFIXES:
+        words = words[1:]
 
-    # Generic fallback — remove trailing 's' for unknown plurals
-    # Only applies if word is longer than 4 chars to avoid over-stripping
-    elif ingredient.endswith('s') and len(ingredient) > 4:
-        ingredient = ingredient[:-1]
+    # De-pluralise the last word only
+    if words and words[0]:
+        words[-1] = _singularize(words[-1])
+    ingredient = ' '.join(words)
 
-    # Ingredient normalization rules
-    normalizations = {
-        # Poultry variations
-        'chicken breast': 'chicken',
-        'chicken thigh': 'chicken',
-        'chicken drumstick': 'chicken',
-        'chicken wing': 'chicken',
-        'chicken meat': 'chicken',
-        
-        # Onion variations
-        'red onion': 'onion',
-        'white onion': 'onion',
-        'yellow onion': 'onion',
-        'brown onion': 'onion',
-        'spanish onion': 'onion',
-        
-        # Tomato variations
-        'cherry tomato': 'tomato',
-        'roma tomato': 'tomato',
-        'plum tomato': 'tomato',
-        'beef tomato': 'tomato',
-        'vine tomato': 'tomato',
-        
-        # Rice variations
-        'white rice': 'rice',
-        'brown rice': 'rice',
-        'jasmine rice': 'rice',
-        'basmati rice': 'rice',
-        'long grain rice': 'rice',
-        
-        # Oil variations
-        'olive oil': 'oil',
-        'vegetable oil': 'oil',
-        'cooking oil': 'oil',
-        'canola oil': 'oil',
-        
-        # Pepper variations
-        'black pepper': 'pepper',
-        'white pepper': 'pepper',
-        'ground pepper': 'pepper',
-        
-        # Chili variations
-        'dried chili': 'chili',
-        'fresh chili': 'chili',
-        'red chili': 'chili',
-        'green chili': 'chili',
-        'chili pepper': 'chili',
-        'dried chili flakes': 'chili',
-    }
-    
-    return normalizations.get(ingredient, ingredient)
+    return _ALIASES.get(ingredient, ingredient)
+
+
+def _user_coverage(user_ingredients):
+    """Set of canonical recipe ingredients the user's items satisfy."""
+    covered = set()
+    for ing in user_ingredients:
+        norm = normalize_ingredient(ing)
+        if norm:
+            covered.add(norm)
+            covered |= _COVERS.get(norm, set())
+    return covered
 
 
 # ============================================================
@@ -184,33 +197,43 @@ def calculate_match_exact(user_ingredients, recipe_ingredients):
 # MATCHER 2: NORMALIZATION MATCHING (Your Main Approach)
 # ============================================================
 
-def calculate_match_normalized(user_ingredients, recipe_ingredients):
+def calculate_match_normalized(user_ingredients, recipe_ingredients, assume_pantry=True):
     """
-    Ingredient matching with normalization.
-    Handles common ingredient variations (e.g., 'chicken breast' → 'chicken').
+    Ingredient matching with normalization (the app's default matcher).
+
+    - Handles naming variations ('chicken breast' -> 'chicken',
+      'bean_sprouts' -> 'bean sprout', 'fresh tomato' -> 'tomato').
+    - Returns the recipe's OWN ingredient names in matched / missing lists,
+      so the UI can show and highlight them exactly as written.
+    - If assume_pantry is True, basic staples (salt, oil, water...) are
+      left out of the score and returned in 'pantry_ingredients'.
     """
-    # Normalize user ingredients
-    user_set = set(normalize_ingredient(ing) for ing in user_ingredients)
-    
-    # Normalize recipe ingredients
-    recipe_names = [normalize_ingredient(ing['name']) for ing in recipe_ingredients]
-    recipe_set = set(recipe_names)
-    
-    # Find matches
-    matched = user_set.intersection(recipe_set)
-    missing = recipe_set - user_set
-    
-    # Calculate percentage
-    if len(recipe_set) == 0:
-        match_percentage = 0
-    else:
-        match_percentage = (len(matched) / len(recipe_set)) * 100
-    
+    covered = _user_coverage(user_ingredients)
+
+    matched, missing, pantry = [], [], []
+    seen = set()
+    for ing in recipe_ingredients:
+        original = str(ing['name']).strip()
+        norm = normalize_ingredient(original)
+        if not norm or norm in seen:  # duplicates count once
+            continue
+        seen.add(norm)
+        if norm in covered:
+            matched.append(original)
+        elif assume_pantry and norm in PANTRY_STAPLES:
+            pantry.append(original)
+        else:
+            missing.append(original)
+
+    total_required = len(matched) + len(missing)
+    match_percentage = (len(matched) / total_required * 100) if total_required else 0
+
     return {
         'match_percentage': round(match_percentage, 1),
-        'matched_ingredients': list(matched),
-        'missing_ingredients': list(missing),
-        'total_required': len(recipe_set),
+        'matched_ingredients': matched,
+        'missing_ingredients': missing,
+        'pantry_ingredients': pantry,
+        'total_required': total_required,
         'total_matched': len(matched)
     }
 
@@ -366,7 +389,8 @@ def calculate_match_jaccard(user_ingredients, recipe_ingredients):
 # MAIN RECOMMENDATION FUNCTION
 # ============================================================
 
-def get_recipe_recommendations(user_ingredients, recipes, min_match=0, method='normalized'):
+def get_recipe_recommendations(user_ingredients, recipes, min_match=0, method='normalized',
+                               assume_pantry=True):
     """
     Get recipe recommendations based on ingredient matching.
     
@@ -399,7 +423,11 @@ def get_recipe_recommendations(user_ingredients, recipes, min_match=0, method='n
     recommendations = []
     
     for recipe in recipes:
-        match_info = matcher_func(user_ingredients, recipe['ingredients'])
+        if method == 'normalized':
+            match_info = matcher_func(user_ingredients, recipe['ingredients'],
+                                      assume_pantry=assume_pantry)
+        else:
+            match_info = matcher_func(user_ingredients, recipe['ingredients'])
         
         # Only include if meets minimum match threshold
         if match_info['match_percentage'] >= min_match:
@@ -415,6 +443,7 @@ def get_recipe_recommendations(user_ingredients, recipes, min_match=0, method='n
                 'match_percentage': match_info['match_percentage'],
                 'matched_ingredients': match_info['matched_ingredients'],
                 'missing_ingredients': match_info['missing_ingredients'],
+                'pantry_ingredients': match_info.get('pantry_ingredients', []),
                 'total_required': match_info['total_required'],
                 'total_matched': match_info['total_matched'],
                 'ingredients': recipe['ingredients'],
@@ -424,7 +453,11 @@ def get_recipe_recommendations(user_ingredients, recipes, min_match=0, method='n
             }
             recommendations.append(recommendation)
     
-    # Sort by match percentage (highest first)
-    recommendations.sort(key=lambda x: x['match_percentage'], reverse=True)
+    # Sort by match percentage, then by how many of the user's items are used,
+    # then by fewest missing items (highest / most useful first)
+    recommendations.sort(
+        key=lambda x: (x['match_percentage'], x['total_matched'], -len(x['missing_ingredients'])),
+        reverse=True,
+    )
     
     return recommendations
