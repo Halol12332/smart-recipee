@@ -17,7 +17,7 @@
  * - Hwang & Yoon (1981) Multiple Attribute Decision Making
  */
 
-const API_BASE_URL = 'http://127.0.0.1:5000/api';
+const API_BASE_URL = `${window.location.protocol}//${window.location.hostname || '127.0.0.1'}:5000/api`;
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 

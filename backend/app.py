@@ -274,14 +274,14 @@ def detect_ingredients():
         result = detect_ingredients_from_image(save_path, model_type)
 
         if result.get('annotated_image'):
-            result['annotated_image_url'] = f'http://127.0.0.1:5000/uploads/{result["annotated_image"]}'
+            result['annotated_image_url'] = f'{request.host_url}uploads/{result["annotated_image"]}'
 
         # Construct URLs for every cropped ingredient
         for ing in result.get('ingredients', []):
             if ing.get('crop_image'):
-                ing['crop_image_url'] = f'http://127.0.0.1:5000/uploads/{ing["crop_image"]}'
+                ing['crop_image_url'] = f'{request.host_url}uploads/{ing["crop_image"]}'
 
-        result['original_image_url'] = f'http://127.0.0.1:5000/uploads/{filename}'
+        result['original_image_url'] = f'{request.host_url}uploads/{filename}'
         
         # NEW: Send the raw filename back so the frontend can reference it for annotation
         result['raw_filename'] = filename 
@@ -822,6 +822,7 @@ if __name__ == '__main__':
     # leave it on for a hosted demo. Enable locally with FLASK_DEBUG=1.
     app.run(
         debug=os.environ.get('FLASK_DEBUG', '0') == '1',
-        host='127.0.0.1',
+        # HOST=0.0.0.0 lets a phone on the same Wi-Fi reach the API.
+        host=os.environ.get('HOST', '127.0.0.1'),
         port=5000
     )

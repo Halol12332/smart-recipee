@@ -6,7 +6,7 @@
 // ============================================
 // SHARED GLOBAL STATE (Accessible by both files)
 // ============================================
-var API_BASE_URL = 'http://127.0.0.1:5000/api';
+var API_BASE_URL = `${window.location.protocol}//${window.location.hostname || '127.0.0.1'}:5000/api`;
 var USER_INGREDIENTS = [];
 var CONFIRMED_INGREDIENTS = [];
 var DETECTION_DATA = null;
